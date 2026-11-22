@@ -398,18 +398,43 @@
   }
 
   /* ---------- coûts ---------- */
-  function costFor(c, list) {
-    let hp = 0, hc = 0;
+  /* Tarif d'un contrat à une date : les champs du contrat sont le tarif de départ ; c.rev = révisions de prix
+     [{from:'AAAA-MM-JJ', abo, hp, hc, base}] triées ; la dernière révision datée au plus tard ce jour-là s'applique. */
+  function tariffAt(c, date) {
+    let t = c;
+    if (c.rev) for (const r of c.rev) { if (r.from <= date) t = r; else break; }
+    return { type: c.type, abo: t.abo, hp: t.hp, hc: t.hc, base: t.base, weekendHC: t.weekendHC !== undefined ? t.weekendHC : c.weekendHC };
+  }
+  /* Contrat de référence un jour donné : state.refs = [{from:'' ou 'AAAA-MM-JJ', id}] triée ; sinon le contrat marqué « ref ». */
+  function refAt(state, date) {
+    const rs = state.refs;
+    if (rs && rs.length) {
+      let id = rs[0].id;
+      for (const r of rs) { if (!r.from || r.from <= date) id = r.id; else break; }
+      const c = state.contracts.find((x) => x.id === id);
+      if (c) return c;
+    }
+    return state.contracts.find((c) => c.ref) || state.contracts[0];
+  }
+  /* Coût d'une liste de jours, le contrat de chaque jour étant donné par pick(date) ; prix et abonnement du jour. */
+  function costDays(pick, list) {
+    let hp = 0, hc = 0, energy = 0, abo = 0;
     for (const d of list) {
+      const t = tariffAt(pick(d.date), d.date);
       let h = d.hp, k = d.hc;
       const w = dow(d.date);
-      if (c.weekendHC && (w === 0 || w === 6)) { k += h; h = 0; }
+      if (t.weekendHC && (w === 0 || w === 6)) { k += h; h = 0; }
       hp += h; hc += k;
+      energy += t.type === 'base' ? (d.hp + d.hc) * t.base : h * t.hp + k * t.hc;
+      abo += (t.abo * 12) / 365;
     }
-    const energy = c.type === 'base' ? (hp + hc) * c.base : hp * c.hp + hc * c.hc;
-    const abo = ((c.abo * 12) / 365) * list.length;
     return { hp, hc, energy, abo, total: energy + abo };
   }
+  function costFor(c, list) { return costDays(() => c, list); }
+  function costRef(state, list) { return costDays((d) => refAt(state, d), list); }
+  /* Contrat alternatif c : appliqué (avec ses révisions) à tous les jours, ou seulement à partir du jour pivot
+     (avant : les contrats de référence réels). */
+  function costAlt(state, c, list, pivot) { return costDays((d) => (!pivot || d >= pivot ? c : refAt(state, d)), list); }
 
 
   /* ---------- équipements ---------- */
@@ -810,7 +835,7 @@
     const out = { eq: {}, unexplained: { kwh: 0, eur: 0 }, total: { kwh: 0, eur: 0 }, slots: 0 };
     for (const e of state.equip || []) out.eq[e.id] = { kwh: 0, eur: 0 };
     for (const r of slotRows(state, byDate, from, to)) {
-      const k = (r.w * 0.5) / 1000, pr = slotPrice(contract, r.date, r.hs !== undefined ? r.hs : r.share), sp = splitSlot(state, r, pw);
+      const k = (r.w * 0.5) / 1000, pr = slotPrice(tariffAt(typeof contract === 'function' ? contract(r.date) : contract, r.date), r.date, r.hs !== undefined ? r.hs : r.share), sp = splitSlot(state, r, pw);
       out.slots++;
       out.total.kwh += k; out.total.eur += k * pr;
       for (const it of sp.items) { const kk = (it.w * 0.5) / 1000; out.eq[it.id].kwh += kk; out.eq[it.id].eur += kk * pr; }
@@ -823,7 +848,7 @@
   const api = {
     addDays, dow, frToIso, hm, fromMin, decode, parseCsv, parseIndex, parsePower, parsePmax, parsePmax, parseZip,
     defaultState, mergeImport, buildByDate, scheduleFor, hcMinutes, hcShare,
-    dayStats, calibrate, rangesOf, allDates, periodStats, costFor, cmpKey,
+    dayStats, calibrate, rangesOf, allDates, periodStats, costFor, costRef, costAlt, tariffAt, refAt, cmpKey,
     avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

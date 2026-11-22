@@ -11,7 +11,7 @@
   ];
 
   let S, storageOk = true;
-  const ui = { tab: 'tableau', preset: 'all', from: '', to: '', day: '', sel: null, msg: '', backup: '', confirm: false, eqMsg: '', confirmEq: '', siteDel: 0, siteTyped: '', cat: 'auto', veEq: '', force: false, open: {}, gran: 'day', bsel: null };
+  const ui = { tab: 'tableau', preset: 'all', from: '', to: '', day: '', sel: null, msg: '', backup: '', confirm: false, eqMsg: '', confirmEq: '', siteDel: 0, siteTyped: '', cat: 'auto', veEq: '', force: false, open: {}, gran: 'day', bsel: null, cmpMode: 'full', cmpPivot: '', cmpOther: false, reff: null, cMsg: '' };
 
   /* Sections repliables : l'état ouvert/fermé est gardé d'un affichage à l'autre. */
   const op = (k, def) => ((k in ui.open ? ui.open[k] : !!def) ? ' open' : '');
@@ -28,7 +28,7 @@
   const parseNum = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
 
   /* Plusieurs sites (maisons, compteurs) : chacun garde sa propre base. Le premier garde l'ancienne clé. */
-  const APP_VERSION = '43', APP_DATE = '10 novembre 2026';
+  const APP_VERSION = '44', APP_DATE = '10 novembre 2026';
   const SKEY = 'conso-sites-v1';
   let sites = { cur: 's1', list: [{ id: 's1', name: 'Maison' }] };
   const siteKey = (id) => (id === 's1' ? KEY : 'conso-site-' + id);
@@ -59,7 +59,7 @@
   function model() {
     const by = C.buildByDate(S);
     const dates = C.allDates(S, by);
-    const ref = S.contracts.find((c) => c.ref) || S.contracts[0];
+    const ref = C.refAt(S, todayIso());
     let p = null;
     if (dates.length) {
       const last = dates[dates.length - 1], first = dates[0];
@@ -83,7 +83,7 @@
     const loose = S.equip.length ? C.looseSlots(S, by, pw) : {};
     let at = null, unp = null;
     if (S.equip.length && p && list.length) {
-      at = C.attribute(S, by, p.from, p.to, pw, ref);
+      at = C.attribute(S, by, p.from, p.to, pw, (d) => C.refAt(S, d));
       if (at.slots) {
         const acc = new Map();
         for (const r of C.slotRows(S, by, p.from, p.to)) { const a = acc.get(r.min) || { s: 0, n: 0 }; a.s += C.splitSlot(S, r, pw).unexplained; a.n++; acc.set(r.min, a); }
@@ -180,7 +180,7 @@
     let h = `<div class="card"><h2>Consommation (kWh)</h2><div class="chips" role="group" aria-label="Regroupement">${chips}</div>${stackedBars(list, gran)}<div class="legend">${LEG_HPHC}${gran === 'day' ? '' : '<span>Barre pâle : période incomplète</span>'}</div>`;
     const b = gran === 'day' ? null : buckets(list, gran).find((x) => x.key === ui.bsel);
     if (b) {
-      const cr = C.costFor(ref, b.days), nd = b.days.length;
+      const cr = C.costRef(S, b.days), nd = b.days.length;
       h += `<div class="slot"><div class="row between"><h3>${esc(b.label)}${b.sub && gran === 'month' ? ' ' + esc(b.sub) : ''}</h3><span class="tag">${nd} jour${nd > 1 ? 's' : ''}${b.full ? '' : ' · incomplet'}</span></div>
         <p class="num" style="margin:4px 0 0">${f1(b.kwh)} kWh · ${eur(cr.total)} <span class="muted">(${f1(b.kwh / nd)} kWh et ${eur(cr.total / nd)} par jour)</span></p>
         <p class="num small" style="margin:4px 0 0"><span class="dot hp"></span> HP ${f1(b.hp)} · <span class="dot hc"></span> HC ${f1(b.hc)} <span class="muted">· du ${dmy(b.first)} au ${dmy(b.last)}</span></p></div>`;
@@ -252,7 +252,7 @@
     if (!hasData(m)) return header() + empty();
     const { p, list, ref } = m;
     const tot = list.reduce((a, d) => ({ hp: a.hp + d.hp, hc: a.hc + d.hc }), { hp: 0, hc: 0 });
-    const kwh = tot.hp + tot.hc, cr = C.costFor(ref, list);
+    const kwh = tot.hp + tot.hc, cr = C.costRef(S, list);
     const nIdx = list.filter((d) => d.src !== '30min').length;
     let h = periodBar(m);
     if (!list.length) return h + `<div class="card"><h3>Aucune donnée sur cette période</h3><p class="muted" style="margin-top:6px">Du ${dmyFull(p.from)} au ${dmyFull(p.to)}, l'appli n'a encore aucun relevé. Importe un export plus récent dans l'onglet Données, ou choisis une autre période.</p></div>`;
@@ -267,19 +267,41 @@
       <p class="note">Moyennes par jour sur la période sélectionnée (${dmy(p.from)} → ${dmy(p.to)}, ${list.length} jour${list.length > 1 ? 's' : ''}) : ${eur(cr.total / list.length)} par jour, ${kwh ? Math.round((tot.hc / kwh) * 100) : 0} % de la consommation en heures creuses.</p></div>`;
     if (nIdx) h += `<div class="warn">${nIdx} jour${nIdx > 1 ? 's' : ''} sans détail à la demi-heure : calculé à partir des index quotidiens.</div>`;
     h += bucketCard(list, ref);
-    h += `<div class="card"><h2>Comparaison des contrats</h2><div class="list">${contractRows(list, ref)}</div><p class="note">${S.contracts.length < 2 ? 'Ajoute un ou deux contrats dans l\'onglet Contrats pour voir l\'écart de coût sur la même consommation.' : 'Même consommation, mêmes heures creuses, prix de chaque contrat. Abonnement ramené au nombre de jours.'}</p></div>`;
+    h += `<div class="card"><h2>Comparaison des contrats</h2>${S.contracts.length > 1 ? cmpControl(m) : ''}<div class="list">${contractRows(list, m)}</div><p class="note">${S.contracts.length < 2 ? 'Ajoute un ou deux contrats dans l\'onglet Contrats pour voir l\'écart de coût sur la même consommation.' : cmpNote(m)}</p></div>`;
     h += pmaxCard(m);
     h += `<div class="card"><h2>Journée type · moyenne du ${dmy(p.from)} au ${dmy(p.to)}</h2>${powerBars(profile(m.by, p), p.to, -1, 'Puissance moyenne par demi-heure sur la période sélectionnée', false, gmax && gmax.prof)}<div class="legend">${LEG_HPHC}</div><p class="note">Chaque barre est la moyenne de cette demi-heure sur la période choisie en haut de page. Les blocs réguliers montrent les gros appareils programmés.</p></div>`;
     return h;
   }
 
-  function contractRows(list, ref) {
-    const cr = C.costFor(ref, list);
+  /* Comparaison : « tout » = chaque contrat avec ses révisions sur toute la période ; « pivot » = mes contrats réels
+     avant la date pivot, le contrat comparé à partir de cette date. */
+  function cmpPivotDate(m) {
+    if (ui.cmpMode !== 'pivot') return '';
+    if (ui.cmpPivot) return ui.cmpPivot;
+    const ch = (S.refs || []).filter((r) => r.from);
+    return ch.length ? ch[ch.length - 1].from : (m.p ? m.p.from : '');
+  }
+  function cmpControl(m) {
+    const pv = cmpPivotDate(m), ch = (S.refs || []).filter((r) => r.from).map((r) => r.from);
+    const other = ui.cmpOther || (pv && !ch.includes(pv));
+    return `<div class="grid2" style="margin-bottom:10px"><label class="f" style="grid-column:1/-1">Comparer les autres contrats<select data-ch="cmpmode"><option value="full"${ui.cmpMode === 'pivot' ? '' : ' selected'}>Sur toute la période, avec leurs révisions de prix</option><option value="pivot"${ui.cmpMode === 'pivot' ? ' selected' : ''}>À partir d'une date (avant : mes contrats réels)</option></select></label>
+      ${ui.cmpMode === 'pivot' ? `<label class="f" style="grid-column:1/-1">Date de bascule<select data-ch="cmppivot">${ch.map((d) => `<option value="${d}"${!other && pv === d ? ' selected' : ''}>Changement de référence du ${dmy(d)}</option>`).join('')}<option value="*"${other ? ' selected' : ''}>Autre date…</option></select></label>
+      ${other ? `<label class="f" style="grid-column:1/-1">Jour de bascule<input type="date" value="${pv}" data-ch="cmpdate"></label>` : ''}` : ''}</div>`;
+  }
+  function cmpNote(m) {
+    const pv = cmpPivotDate(m);
+    return pv ? `Avant le ${dmy(pv)} : tes contrats réels. À partir du ${dmy(pv)} : le contrat comparé, avec ses révisions de prix. Même consommation, mêmes heures creuses ; abonnement au jour près.`
+      : 'Chaque contrat comparé est appliqué à toute la période, avec ses révisions de prix, sur la même consommation et les mêmes heures creuses. Le contrat de référence affiche ton coût réel. Abonnement au jour près.';
+  }
+  function contractRows(list, m) {
+    const real = C.costRef(S, list), pv = cmpPivotDate(m), today = todayIso();
     return S.contracts.map((c) => {
-      const r = C.costFor(c, list), d = r.total - cr.total;
-      const meta = c.type === 'base' ? `Base ${nf(4).format(c.base)} €/kWh` : `HP ${nf(4).format(c.hp)} · HC ${nf(4).format(c.hc)}${c.weekendHC ? ' · week-end HC' : ''}`;
-      return `<div class="item"><div class="grow"><h3>${esc(c.name)} ${c.ref ? '<span class="tag">référence</span>' : ''}</h3><div class="small muted num">${meta} · abo ${f2(c.abo)} €/mois</div></div>
-        <div style="text-align:right"><div class="num" style="font-size:17px">${eur(r.total)}</div>${c.ref ? '' : `<span class="delta ${d < 0 ? 'good' : 'bad'}">${signed(d)}</span>`}</div></div>`;
+      const isRef = c.id === m.ref.id, t = C.tariffAt(c, '9999-12-31');
+      const r = isRef ? real : C.costAlt(S, c, list, pv), d = r.total - real.total;
+      const meta = t.type === 'base' ? `Base ${nf(4).format(t.base)} €/kWh` : `HP ${nf(4).format(t.hp)} · HC ${nf(4).format(t.hc)}${t.weekendHC ? ' · week-end HC' : ''}`;
+      const nrev = (c.rev || []).length;
+      return `<div class="item"><div class="grow"><h3>${esc(c.name)} ${isRef ? '<span class="tag">référence</span>' : ''}</h3><div class="small muted num">${meta} · abo ${f2(t.abo)} €/mois${nrev ? ` · ${nrev} révision${nrev > 1 ? 's' : ''}` : ''}</div></div>
+        <div style="text-align:right"><div class="num" style="font-size:17px">${eur(r.total)}</div>${isRef ? '' : `<span class="delta ${d < 0 ? 'good' : 'bad'}">${signed(d)}</span>`}</div></div>`;
     }).join('');
   }
 
@@ -340,11 +362,11 @@
       <input type="date" id="dayin" value="${d}" min="${m.dates[0]}" data-ch="dayin" aria-label="Choisir un jour">
       <button class="iconbtn" data-act="daynext" aria-label="Jour suivant">›</button></div></div>`;
     if (!has) return h + `<div class="card"><p class="muted">${d > todayIso() ? 'Jour à venir : pas encore de relevé EDF.' : 'Pas de relevé EDF pour le ' + dmyFull(d) + '.'} ${d > todayIso() ? 'Tu peux déjà planifier les équipements de ce jour (par exemple une absence) avec la carte ci-dessous.' : 'Tu peux quand même indiquer quels équipements ont tourné : ces plages serviront aux estimations dès que les données arriveront.'}</p></div>` + dayEquipCard(d) + assignCard(m);
-    const cr = C.costFor(m.ref, [st]);
+    const cr = C.costRef(S, [st]);
     h += `<div class="card"><div class="stats" style="margin:0;padding:0;border:0"><div class="stat"><div class="v">${f1(st.kwh)} kWh</div><div class="l">Total du jour</div></div>
       <div class="stat"><div class="v" style="color:var(--hp)">${f1(st.hp)}</div><div class="l"><span class="dot hp"></span>HP</div></div>
       <div class="stat"><div class="v" style="color:var(--hc)">${f1(st.hc)}</div><div class="l"><span class="dot hc"></span>HC</div></div></div>
-      <p class="note">${eur(cr.total)} avec ${esc(m.ref.name)}, abonnement inclus.${st.forced ? ` ${st.forced} créneau${st.forced > 1 ? 'x' : ''} corrigé${st.forced > 1 ? 's' : ''} à la main.` : ''}</p></div>`;
+      <p class="note">${eur(cr.total)} avec ${esc(C.refAt(S, st.date).name)}, abonnement inclus.${st.forced ? ` ${st.forced} créneau${st.forced > 1 ? 'x' : ''} corrigé${st.forced > 1 ? 's' : ''} à la main.` : ''}</p></div>`;
     if (st.src === '30min') {
       const sel = ui.sel != null && sl[ui.sel] ? ui.sel : null;
       h += `<div class="card"><h2>Consommation par demi-heure (kWh)</h2>${powerBars(sl, d, sel, 'Puissance moyenne par demi-heure ce jour', false, gmax && gmax.slot)}
@@ -450,11 +472,17 @@
       ${ui.eqMsg ? `<div class="msg">${esc(ui.eqMsg)}</div>` : ''}</div>`;
   }
 
-  function contractForm(c, n) {
-    const base = c.type === 'base';
+  function contractForm(c, n, m) {
+    const base = c.type === 'base', isRef = c.id === m.ref.id, revs = c.rev || [];
+    const inRefs = (S.refs || []).some((r) => r.id === c.id);
+    const revHtml = revs.map((r, i) => `<div class="card" style="margin:8px 0;padding:10px;background:var(--bg2,transparent)"><div class="row between"><span class="small muted">Révision ${i + 1}</span><button class="iconbtn" style="width:34px;height:34px;font-size:15px;flex:none" data-act="revdel" data-id="${c.id}" data-i="${i}" aria-label="Supprimer cette révision">×</button></div>
+        <div class="grid2" style="margin-top:6px"><label class="f" style="grid-column:1/-1">À partir du<input type="date" value="${r.from}" data-ch="crevd" data-id="${c.id}" data-i="${i}"></label>
+        <label class="f">Abonnement (€ TTC/mois)<input inputmode="decimal" value="${r.abo}" data-ch="crev" data-f="abo" data-id="${c.id}" data-i="${i}"></label>
+        ${base ? `<label class="f">Prix du kWh (€ TTC)<input inputmode="decimal" value="${r.base}" data-ch="crev" data-f="base" data-id="${c.id}" data-i="${i}"></label>`
+          : `<label class="f">Prix HP (€ TTC/kWh)<input inputmode="decimal" value="${r.hp}" data-ch="crev" data-f="hp" data-id="${c.id}" data-i="${i}"></label><label class="f">Prix HC (€ TTC/kWh)<input inputmode="decimal" value="${r.hc}" data-ch="crev" data-f="hc" data-id="${c.id}" data-i="${i}"></label>`}</div></div>`).join('');
     return `<div class="card" data-cid="${c.id}">
-      <div class="row between"><h3>${c.ref ? 'Contrat de référence' : 'Contrat alternatif'}</h3>
-        ${c.ref ? '<span class="tag">référence</span>' : `<span class="row" style="gap:6px"><button class="btn ghost" data-act="setref" data-id="${c.id}">Définir comme référence</button>${n > 1 ? `<button class="btn danger" data-act="delc" data-id="${c.id}">Supprimer</button>` : ''}</span>`}</div>
+      <div class="row between"><h3>${isRef ? 'Contrat de référence' : inRefs ? 'Ancien contrat de référence' : 'Contrat alternatif'}</h3>
+        ${isRef ? '<span class="tag">référence</span>' : n > 1 ? `<button class="btn danger" data-act="delc" data-id="${c.id}">Supprimer</button>` : ''}</div>
       <div class="grid2" style="margin-top:10px">
         <label class="f" style="grid-column:1/-1">Nom<input id="n-${c.id}" value="${esc(c.name)}" data-ch="cname" data-id="${c.id}"></label>
         <label class="f">Type<select id="t-${c.id}" data-ch="ctype" data-id="${c.id}"><option value="hphc"${base ? '' : ' selected'}>Heures pleines / creuses</option><option value="base"${base ? ' selected' : ''}>Base (prix unique)</option></select></label>
@@ -463,13 +491,30 @@
           : `<label class="f">Prix HP (€ TTC/kWh)<input id="p-${c.id}" inputmode="decimal" value="${c.hp}" data-ch="cnum" data-f="hp" data-id="${c.id}"></label>
         <label class="f">Prix HC (€ TTC/kWh)<input id="h-${c.id}" inputmode="decimal" value="${c.hc}" data-ch="cnum" data-f="hc" data-id="${c.id}"></label>
         <label class="row" style="grid-column:1/-1;gap:8px;font-size:14px"><input type="checkbox" id="w-${c.id}" ${c.weekendHC ? 'checked' : ''} data-ch="cwe" data-id="${c.id}">Week-end entièrement au tarif heures creuses</label>`}
-      </div></div>`;
+      </div>
+      <p class="note">${revs.length ? 'Les prix ci-dessus sont le tarif de départ : ils valent jusqu\'à la première révision.' : 'Ces prix valent pour toute la période.'}</p>
+      ${revHtml}
+      <button class="btn ghost" data-act="revadd" data-id="${c.id}">Ajouter une révision de prix…</button></div>`;
+  }
+
+  /* Contrat de référence au fil du temps (S.refs) */
+  function refCard(m) {
+    const rs = (S.refs && S.refs.length) ? S.refs : [{ from: '', id: m.ref.id }];
+    const rows = rs.map((r, i) => { const c = S.contracts.find((x) => x.id === r.id); return `<div class="eqrow"><span class="grow small">${r.from ? 'À partir du ' + dmy(r.from) : 'Depuis le début'} : <b>${esc(c ? c.name : '?')}</b></span>${i > 0 ? `<button class="iconbtn" style="width:34px;height:34px;font-size:15px;flex:none" data-act="refdel" data-i="${i}" aria-label="Supprimer ce changement">×</button>` : ''}</div>`; }).join('');
+    const f = ui.reff;
+    const form = f ? `<div class="grid2" style="margin-top:10px"><label class="f" style="grid-column:1/-1">Nouveau contrat de référence<select data-ch="reff-id">${S.contracts.map((c) => `<option value="${c.id}"${c.id === f.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="f" style="grid-column:1/-1">À partir du<input type="date" value="${f.from}" data-ch="reff-from"></label></div>
+      ${f.msg ? `<div class="msg">${esc(f.msg)}</div>` : ''}
+      <div class="row" style="margin-top:10px"><button class="btn" data-act="reffok">Valider</button><button class="btn ghost" data-act="reffno">Annuler</button></div>`
+      : `<button class="btn ghost" style="margin-top:10px" data-act="reffopen">Changer de contrat de référence à partir du…</button>`;
+    return `<div class="card"><h2>Contrat de référence au fil du temps</h2>${rows}${form}<p class="note">Le coût réel de chaque jour est calculé avec le contrat de référence et les prix en vigueur ce jour-là. Un changement de référence ne touche pas le passé avant sa date.</p>${ui.cMsg ? `<div class="msg">${esc(ui.cMsg)}</div>` : ''}</div>`;
   }
 
   function viewContracts(m) {
     let h = header();
-    if (hasData(m)) h += `<div class="card"><h2>Coût sur ${dmy(m.p.from)} → ${dmy(m.p.to)}</h2><div class="list">${contractRows(m.list, m.ref)}</div><p class="note">Les jours fériés ne sont pas pris en compte dans l'option week-end.</p></div>`;
-    h += S.contracts.map((c) => contractForm(c, S.contracts.length)).join('');
+    if (hasData(m)) h += `<div class="card"><h2>Coût sur ${dmy(m.p.from)} → ${dmy(m.p.to)}</h2>${S.contracts.length > 1 ? cmpControl(m) : ''}<div class="list">${contractRows(m.list, m)}</div><p class="note">${S.contracts.length > 1 ? cmpNote(m) + ' ' : ''}Les jours fériés ne sont pas pris en compte dans l'option week-end.</p></div>`;
+    h += refCard(m);
+    h += S.contracts.map((c) => contractForm(c, S.contracts.length, m)).join('');
     h += `<div class="card"><h2>Puissance</h2><div class="grid2"><label class="f">Souscrite (kVA)<input id="kva" inputmode="decimal" value="${S.kva || 12}" data-ch="kva"></label><label class="f">À comparer (kVA)<input id="kva2" inputmode="decimal" value="${S.kva2 || 9}" data-ch="kva2"></label></div><p class="note">Les deux lignes apparaissent sur le graphique des pics de puissance du tableau de bord.</p></div>`;
     h += S.contracts.length < 4 ? `<button class="btn" data-act="addc">Ajouter un contrat à comparer</button>` : `<p class="note">Quatre contrats au maximum : référence + trois alternatives.</p>`;
     return h;
@@ -670,7 +715,7 @@
       const pc = at.total.kwh ? (r.kwh / at.total.kwh) * 100 : 0;
       return `<div class="shr"><div class="row between"><span>${esc(r.name)}</span><span class="num">${f1(r.kwh)} kWh · ${eur(r.eur)} · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;${r.grey ? 'background:var(--line)' : ''}"></i></div></div>`;
     }).join('')}</div>
-      <p class="note">Calculé sur ${days} jour${days > 1 ? 's' : ''} avec détail à la demi-heure. Coût de l'énergie seule, au prix de « ${esc(m.ref.name)} », sans abonnement. Plus tu précises les créneaux et les mesures réelles, plus la part « non expliqué » se réduit.${m.est ? ` Fond permanent estimé : ${Math.round(m.est.floor)} W (moyenne des 10 % de créneaux les plus bas).` : ''}</p></details>`;
+      <p class="note">Calculé sur ${days} jour${days > 1 ? 's' : ''} avec détail à la demi-heure. Coût de l'énergie seule, au tarif du contrat de référence à chaque date (« ${esc(m.ref.name)} » aujourd'hui), sans abonnement. Plus tu précises les créneaux et les mesures réelles, plus la part « non expliqué » se réduit.${m.est ? ` Fond permanent estimé : ${Math.round(m.est.floor)} W (moyenne des 10 % de créneaux les plus bas).` : ''}</p></details>`;
   }
 
   function crossCard(m) {
@@ -1044,6 +1089,12 @@
   }
 
   /* ---------- actions ---------- */
+  function ensureRefs() {
+    if (!S.refs || !S.refs.length) { const r = S.contracts.find((c) => c.ref) || S.contracts[0]; S.refs = [{ from: '', id: r.id }]; }
+    S.refs.sort((a, b) => (a.from || '').localeCompare(b.from || ''));
+    S.refs[0].from = '';
+  }
+  function syncRefFlags() { const r = C.refAt(S, todayIso()); S.contracts.forEach((c) => { c.ref = c.id === r.id; }); }
   function setContract(id, fn) { const c = S.contracts.find((x) => x.id === id); if (c) { fn(c); save(); render(); } }
 
   document.addEventListener('click', (e) => {
@@ -1073,10 +1124,31 @@
       const v = parseNum(document.getElementById('forcew').value);
       if (v !== null && v >= 0) { S.over[el.dataset.key] = Math.round(v); save(); render(); }
     } else if (a === 'unforce') { delete S.over[el.dataset.key]; save(); render(); }
+    else if (a === 'revadd') {
+      const c = S.contracts.find((x) => x.id === el.dataset.id);
+      if (c) { const l = C.tariffAt(c, '9999-12-31'); c.rev = c.rev || []; c.rev.push({ from: todayIso(), abo: l.abo, hp: l.hp, hc: l.hc, base: l.base }); c.rev.sort((a, b) => a.from.localeCompare(b.from)); save(); render(); }
+    }
+    else if (a === 'revdel') { const c = S.contracts.find((x) => x.id === el.dataset.id); if (c && c.rev) { c.rev.splice(Number(el.dataset.i), 1); save(); render(); } }
+    else if (a === 'reffopen') { ui.reff = { id: S.contracts[0].id, from: todayIso(), msg: '' }; ui.cMsg = ''; render(); }
+    else if (a === 'reffno') { ui.reff = null; render(); }
+    else if (a === 'reffok') {
+      const f = ui.reff; if (!f) return;
+      if (!f.from) { f.msg = 'Choisis la date de début.'; render(); return; }
+      ensureRefs();
+      if (f.from <= '2000-01-01') { f.msg = 'Date invalide.'; render(); return; }
+      const ex = S.refs.find((r) => r.from === f.from);
+      if (ex) ex.id = f.id; else S.refs.push({ from: f.from, id: f.id });
+      ensureRefs(); syncRefFlags(); ui.reff = null; ui.cMsg = ''; save(); render();
+    }
+    else if (a === 'refdel') { ensureRefs(); S.refs.splice(Number(el.dataset.i), 1); ensureRefs(); syncRefFlags(); save(); render(); }
     else if (a === 'setref') { S.contracts.forEach((c) => { c.ref = c.id === el.dataset.id; }); save(); render(); }
-    else if (a === 'delc') { S.contracts = S.contracts.filter((c) => c.id !== el.dataset.id); if (!S.contracts.some((c) => c.ref)) S.contracts[0].ref = true; save(); render(); }
+    else if (a === 'delc') {
+      const id = el.dataset.id;
+      if ((S.refs || []).some((r) => r.id === id)) { ui.cMsg = 'Ce contrat sert de référence sur une période : supprime d\'abord ce changement de référence.'; render(); return; }
+      S.contracts = S.contracts.filter((c) => c.id !== id); ui.cMsg = ''; ensureRefs(); syncRefFlags(); save(); render();
+    }
     else if (a === 'addc') {
-      const r = S.contracts.find((c) => c.ref) || S.contracts[0];
+      const r = C.refAt(S, todayIso());
       S.contracts.push({ id: 'c' + Date.now().toString(36), name: 'Contrat à comparer', type: 'hphc', abo: r.abo, hp: r.hp, hc: r.hc, base: 0.2, weekendHC: false, ref: false });
       save(); render();
     }
@@ -1241,6 +1313,13 @@
     else if (k === 'ctype') setContract(id, (c) => { c.type = el.value; });
     else if (k === 'cwe') setContract(id, (c) => { c.weekendHC = el.checked; });
     else if (k === 'cnum') { const v = parseNum(el.value); setContract(id, (c) => { if (v !== null && v >= 0) c[el.dataset.f] = v; }); }
+    else if (k === 'crev') { const v = parseNum(el.value); const c = S.contracts.find((x) => x.id === id); if (c && c.rev && c.rev[Number(el.dataset.i)] && v !== null && v >= 0) { c.rev[Number(el.dataset.i)][el.dataset.f] = v; save(); render(); } }
+    else if (k === 'crevd') { const c = S.contracts.find((x) => x.id === id); if (c && c.rev && el.value) { c.rev[Number(el.dataset.i)].from = el.value; c.rev.sort((a, b) => a.from.localeCompare(b.from)); save(); render(); } }
+    else if (k === 'cmpmode') { ui.cmpMode = el.value; ui.cmpPivot = ''; ui.cmpOther = false; render(); }
+    else if (k === 'cmppivot') { if (el.value === '*') { ui.cmpOther = true; } else { ui.cmpOther = false; ui.cmpPivot = el.value; } render(); }
+    else if (k === 'cmpdate') { if (el.value) { ui.cmpPivot = el.value; render(); } }
+    else if (k === 'reff-id') { if (ui.reff) ui.reff.id = el.value; }
+    else if (k === 'reff-from') { if (ui.reff) ui.reff.from = el.value; }
     else if (k === 'cat') { ui.cat = el.value; render(); }
     else if (k === 'relayfix') { S.relayFix = el.checked; save(); render(); }
     else if (k === 'autosync') { setPref('autoSync', el.checked); }
