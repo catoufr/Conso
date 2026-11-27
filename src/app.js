@@ -28,7 +28,7 @@
   const parseNum = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
 
   /* Plusieurs sites (maisons, compteurs) : chacun garde sa propre base. Le premier garde l'ancienne clé. */
-  const APP_VERSION = '46', APP_DATE = '27 novembre 2026';
+  const APP_VERSION = '47', APP_DATE = '27 novembre 2026';
   const SKEY = 'conso-sites-v1';
   let sites = { cur: 's1', list: [{ id: 's1', name: 'Maison' }] };
   const siteKey = (id) => (id === 's1' ? KEY : 'conso-site-' + id);
@@ -344,7 +344,7 @@
       for (const it of sp.items) acc[it.id] = (acc[it.id] || 0) + (it.w * 0.5) / 1000;
       const uk = (sp.unexplained * 0.5) / 1000;
       unx += uk; tot += (s.w * 0.5) / 1000;
-      if (uk >= 0.005) unxSl.push({ min: s.min, kwh: uk, i: si });
+      if (uk >= 0.005) { const sg = C.suggestFor(S, row, m.pw, m.loose), se = sg && S.equip.find((q) => q.id === sg); unxSl.push({ min: s.min, kwh: uk, i: si, sug: se ? se.name : '' }); }
     }
     if (!(tot > 0)) return '';
     const rows = [{ name: 'Non expliqué', kwh: unx, grey: true }].concat(S.equip.map((e) => ({ name: e.name, kwh: acc[e.id] || 0 })).filter((r) => r.kwh >= 0.005).sort((x, y) => y.kwh - x.kwh));
@@ -352,8 +352,8 @@
       const pc = (r.kwh / tot) * 100;
       if (r.grey) {
         const hm = (mn) => { const x = mn % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); };
-        const lst = unxSl.length ? unxSl.slice().sort((a, b) => a.min - b.min).map((u) => { const q = unx > 0 ? (u.kwh / unx) * 100 : 0; return `<div class="shr" data-act="slot" data-i="${u.i}" role="button" tabindex="0" style="cursor:pointer"><div class="row between"><span class="small">${hm(u.min)} – ${hm(u.min + 30)}</span><span class="num small">${nf(2).format(u.kwh)} kWh · ${nf(1).format(q)} %</span></div><div class="bar"><i style="width:${q.toFixed(1)}%;background:var(--line)"></i></div></div>`; }).join('') : '<p class="note">Aucun créneau n\'a de part non expliquée ce jour-là.</p>';
-        return `<details class="fold" data-k="unxlist" style="margin:0"><summary class="foldh" style="display:block;list-style:none"><div class="row between"><span>${esc(r.name)} <span class="small muted">▾ détail</span></span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;background:var(--line)"></i></div></summary><div class="list" style="margin:8px 0 4px 10px">${lst}<p class="note">Les pourcentages sont la part de chaque créneau dans le non expliqué du jour. Touche une ligne pour ouvrir ce créneau.</p></div></details>`;
+        const lst = unxSl.length ? unxSl.slice().sort((a, b) => a.min - b.min).map((u) => { const q = unx > 0 ? (u.kwh / unx) * 100 : 0; return `<div class="shr" data-act="slot" data-i="${u.i}" role="button" tabindex="0" style="cursor:pointer"><div class="row between"><span class="small">${hm(u.min)} – ${hm(u.min + 30)}${u.sug ? ` <span class="muted">· ${esc(u.sug)} ?</span>` : ''}</span><span class="num small">${nf(2).format(u.kwh)} kWh · ${nf(1).format(q)} %</span></div><div class="bar"><i style="width:${q.toFixed(1)}%;background:var(--line)"></i></div></div>`; }).join('') : '<p class="note">Aucun créneau n\'a de part non expliquée ce jour-là.</p>';
+        return `<details class="fold" data-k="unxlist" style="margin:0"><summary class="foldh" style="display:block;list-style:none"><div class="row between"><span>${esc(r.name)} <span class="small muted">▾ détail</span></span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;background:var(--line)"></i></div></summary><div class="list" style="margin:8px 0 4px 10px">${lst}<p class="note">Les pourcentages sont la part de chaque créneau dans le non expliqué du jour. Touche une ligne pour ouvrir ce créneau. Un nom suivi de « ? » est l'équipement probable d'après tes habitudes.</p></div></details>`;
       }
       return `<div class="shr"><div class="row between"><span>${esc(r.name)}</span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;${r.grey ? 'background:var(--line)' : ''}"></i></div></div>`;
     }).join('')}</div><p class="note">Somme des demi-heures du jour, d'après les équipements en route et leurs puissances. Touche une barre pour voir un créneau précis.</p></details>`;

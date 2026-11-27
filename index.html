@@ -971,18 +971,53 @@ nav.tabs button{position:relative}
   }
 
   /* Équipement probablement en route sur ce créneau sans que ce soit établi (croix en pointillé). */
+  /* Habitudes : à quels moments (jour de semaine ou week-end, demi-heure) l'utilisateur a confirmé « en route »
+     un équipement. Sert à classer les propositions en pointillé. Les créneaux voisins comptent à moitié. */
+  let habitCache = { sig: '', map: {} };
+  function habitOf(state, e) {
+    const eo = state.eqOver || {};
+    const sig = Object.keys(eo).length + ':' + (state.equip || []).length;
+    if (habitCache.state !== state || habitCache.sig !== sig) habitCache = { state, sig, map: {} };
+    if (habitCache.map[e.id]) return habitCache.map[e.id];
+    const cnt = [new Array(48).fill(0), new Array(48).fill(0)];
+    let n = 0;
+    for (const key of Object.keys(eo)) {
+      if (eo[key][e.id] !== true) continue;
+      const w = dow(key.slice(0, 10)), t = Math.min(47, Math.floor(hm(key.slice(11, 16)) / 30));
+      cnt[w === 0 || w === 6 ? 1 : 0][t]++; n++;
+    }
+    const sc = [new Array(48).fill(0), new Array(48).fill(0)];
+    let mx = 0;
+    for (let k = 0; k < 2; k++) for (let t = 0; t < 48; t++) {
+      const v = cnt[k][t] + 0.5 * ((t > 0 ? cnt[k][t - 1] : 0) + (t < 47 ? cnt[k][t + 1] : 0));
+      sc[k][t] = v; if (v > mx) mx = v;
+    }
+    const h = { n, score: (date, min) => { const w = dow(date); return mx > 0 ? sc[w === 0 || w === 6 ? 1 : 0][Math.min(47, Math.floor(min / 30))] / mx : 0; } };
+    habitCache.map[e.id] = h;
+    return h;
+  }
+  const HABIT_MIN = 4; /* nombre minimal de confirmations avant de se fier aux habitudes */
+
   function suggestFor(state, row, pw, loose) {
     const lo = loose && loose[row.key];
-    let best = null, bd = Infinity;
+    let best = null, bm = -Infinity;
     const sp = splitSlot(state, row, pw);
+    const date = row.key.slice(0, 10), min = hm(row.key.slice(11, 16));
     for (const e of state.equip || []) {
       if (curMode(e) === 'h24' || e.rest || eqOn(state, e, row.key, row.share) || eqSet(state, e, row.key) !== null) continue;
-      if (ruleAt(e, row.key.slice(0, 10), hm(row.key.slice(11, 16))).mode === 'off') continue; /* période « éteint » : aucune proposition */
+      if (ruleAt(e, date, min).mode === 'off') continue; /* période « éteint » : aucune proposition */
       if (lo && lo[e.id]) return e.id;
       if (curMode(e) !== 'manual') continue; /* une plage est une tendance : pas de suggestion hors plage, sauf exception indiquée par l'utilisateur */
       const w = (pw[e.id] || {}).w || 0;
       if (w < 300) continue;
-      if (sp.avail >= 0.6 * w && sp.avail <= 1.6 * w && Math.abs(sp.avail - w) < bd) { best = e.id; bd = Math.abs(sp.avail - w); }
+      const hb = habitOf(state, e), known = hb.n >= HABIT_MIN, hs = known ? hb.score(date, min) : 0;
+      /* Sans habitude connue : seule la puissance compte (comme avant). Avec des habitudes : on exige un horaire habituel,
+         et une habitude forte accepte un écart de puissance plus large. */
+      if (known && hs < 0.2) continue;
+      const lowF = known && hs >= 0.5 ? 0.4 : 0.6, hiF = known && hs >= 0.5 ? 2 : 1.6;
+      if (!(sp.avail >= lowF * w && sp.avail <= hiF * w)) continue;
+      const dist = Math.abs(sp.avail - w) / w, m = known ? hs / (1 + dist) : -dist;
+      if (m > bm) { best = e.id; bm = m; }
     }
     return best;
   }
@@ -1012,7 +1047,7 @@ nav.tabs button{position:relative}
     addDays, dow, frToIso, hm, fromMin, decode, parseCsv, parseIndex, parsePower, parsePmax, parsePmax, parseZip,
     defaultState, mergeImport, buildByDate, scheduleFor, hcMinutes, hcShare,
     dayStats, calibrate, rangesOf, allDates, periodStats, costFor, costRef, costAlt, tariffAt, refAt, cmpKey,
-    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
+    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, habitOf, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
@@ -1050,7 +1085,7 @@ nav.tabs button{position:relative}
   const parseNum = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
 
   /* Plusieurs sites (maisons, compteurs) : chacun garde sa propre base. Le premier garde l'ancienne clé. */
-  const APP_VERSION = '46', APP_DATE = '27 novembre 2026';
+  const APP_VERSION = '47', APP_DATE = '27 novembre 2026';
   const SKEY = 'conso-sites-v1';
   let sites = { cur: 's1', list: [{ id: 's1', name: 'Maison' }] };
   const siteKey = (id) => (id === 's1' ? KEY : 'conso-site-' + id);
@@ -1366,7 +1401,7 @@ nav.tabs button{position:relative}
       for (const it of sp.items) acc[it.id] = (acc[it.id] || 0) + (it.w * 0.5) / 1000;
       const uk = (sp.unexplained * 0.5) / 1000;
       unx += uk; tot += (s.w * 0.5) / 1000;
-      if (uk >= 0.005) unxSl.push({ min: s.min, kwh: uk, i: si });
+      if (uk >= 0.005) { const sg = C.suggestFor(S, row, m.pw, m.loose), se = sg && S.equip.find((q) => q.id === sg); unxSl.push({ min: s.min, kwh: uk, i: si, sug: se ? se.name : '' }); }
     }
     if (!(tot > 0)) return '';
     const rows = [{ name: 'Non expliqué', kwh: unx, grey: true }].concat(S.equip.map((e) => ({ name: e.name, kwh: acc[e.id] || 0 })).filter((r) => r.kwh >= 0.005).sort((x, y) => y.kwh - x.kwh));
@@ -1374,8 +1409,8 @@ nav.tabs button{position:relative}
       const pc = (r.kwh / tot) * 100;
       if (r.grey) {
         const hm = (mn) => { const x = mn % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); };
-        const lst = unxSl.length ? unxSl.slice().sort((a, b) => a.min - b.min).map((u) => { const q = unx > 0 ? (u.kwh / unx) * 100 : 0; return `<div class="shr" data-act="slot" data-i="${u.i}" role="button" tabindex="0" style="cursor:pointer"><div class="row between"><span class="small">${hm(u.min)} – ${hm(u.min + 30)}</span><span class="num small">${nf(2).format(u.kwh)} kWh · ${nf(1).format(q)} %</span></div><div class="bar"><i style="width:${q.toFixed(1)}%;background:var(--line)"></i></div></div>`; }).join('') : '<p class="note">Aucun créneau n\'a de part non expliquée ce jour-là.</p>';
-        return `<details class="fold" data-k="unxlist" style="margin:0"><summary class="foldh" style="display:block;list-style:none"><div class="row between"><span>${esc(r.name)} <span class="small muted">▾ détail</span></span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;background:var(--line)"></i></div></summary><div class="list" style="margin:8px 0 4px 10px">${lst}<p class="note">Les pourcentages sont la part de chaque créneau dans le non expliqué du jour. Touche une ligne pour ouvrir ce créneau.</p></div></details>`;
+        const lst = unxSl.length ? unxSl.slice().sort((a, b) => a.min - b.min).map((u) => { const q = unx > 0 ? (u.kwh / unx) * 100 : 0; return `<div class="shr" data-act="slot" data-i="${u.i}" role="button" tabindex="0" style="cursor:pointer"><div class="row between"><span class="small">${hm(u.min)} – ${hm(u.min + 30)}${u.sug ? ` <span class="muted">· ${esc(u.sug)} ?</span>` : ''}</span><span class="num small">${nf(2).format(u.kwh)} kWh · ${nf(1).format(q)} %</span></div><div class="bar"><i style="width:${q.toFixed(1)}%;background:var(--line)"></i></div></div>`; }).join('') : '<p class="note">Aucun créneau n\'a de part non expliquée ce jour-là.</p>';
+        return `<details class="fold" data-k="unxlist" style="margin:0"><summary class="foldh" style="display:block;list-style:none"><div class="row between"><span>${esc(r.name)} <span class="small muted">▾ détail</span></span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;background:var(--line)"></i></div></summary><div class="list" style="margin:8px 0 4px 10px">${lst}<p class="note">Les pourcentages sont la part de chaque créneau dans le non expliqué du jour. Touche une ligne pour ouvrir ce créneau. Un nom suivi de « ? » est l'équipement probable d'après tes habitudes.</p></div></details>`;
       }
       return `<div class="shr"><div class="row between"><span>${esc(r.name)}</span><span class="num">${nf(2).format(r.kwh)} kWh · ${Math.round(pc)} %</span></div><div class="bar"><i style="width:${pc.toFixed(1)}%;${r.grey ? 'background:var(--line)' : ''}"></i></div></div>`;
     }).join('')}</div><p class="note">Somme des demi-heures du jour, d'après les équipements en route et leurs puissances. Touche une barre pour voir un créneau précis.</p></details>`;

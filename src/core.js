@@ -808,18 +808,53 @@
   }
 
   /* Équipement probablement en route sur ce créneau sans que ce soit établi (croix en pointillé). */
+  /* Habitudes : à quels moments (jour de semaine ou week-end, demi-heure) l'utilisateur a confirmé « en route »
+     un équipement. Sert à classer les propositions en pointillé. Les créneaux voisins comptent à moitié. */
+  let habitCache = { sig: '', map: {} };
+  function habitOf(state, e) {
+    const eo = state.eqOver || {};
+    const sig = Object.keys(eo).length + ':' + (state.equip || []).length;
+    if (habitCache.state !== state || habitCache.sig !== sig) habitCache = { state, sig, map: {} };
+    if (habitCache.map[e.id]) return habitCache.map[e.id];
+    const cnt = [new Array(48).fill(0), new Array(48).fill(0)];
+    let n = 0;
+    for (const key of Object.keys(eo)) {
+      if (eo[key][e.id] !== true) continue;
+      const w = dow(key.slice(0, 10)), t = Math.min(47, Math.floor(hm(key.slice(11, 16)) / 30));
+      cnt[w === 0 || w === 6 ? 1 : 0][t]++; n++;
+    }
+    const sc = [new Array(48).fill(0), new Array(48).fill(0)];
+    let mx = 0;
+    for (let k = 0; k < 2; k++) for (let t = 0; t < 48; t++) {
+      const v = cnt[k][t] + 0.5 * ((t > 0 ? cnt[k][t - 1] : 0) + (t < 47 ? cnt[k][t + 1] : 0));
+      sc[k][t] = v; if (v > mx) mx = v;
+    }
+    const h = { n, score: (date, min) => { const w = dow(date); return mx > 0 ? sc[w === 0 || w === 6 ? 1 : 0][Math.min(47, Math.floor(min / 30))] / mx : 0; } };
+    habitCache.map[e.id] = h;
+    return h;
+  }
+  const HABIT_MIN = 4; /* nombre minimal de confirmations avant de se fier aux habitudes */
+
   function suggestFor(state, row, pw, loose) {
     const lo = loose && loose[row.key];
-    let best = null, bd = Infinity;
+    let best = null, bm = -Infinity;
     const sp = splitSlot(state, row, pw);
+    const date = row.key.slice(0, 10), min = hm(row.key.slice(11, 16));
     for (const e of state.equip || []) {
       if (curMode(e) === 'h24' || e.rest || eqOn(state, e, row.key, row.share) || eqSet(state, e, row.key) !== null) continue;
-      if (ruleAt(e, row.key.slice(0, 10), hm(row.key.slice(11, 16))).mode === 'off') continue; /* période « éteint » : aucune proposition */
+      if (ruleAt(e, date, min).mode === 'off') continue; /* période « éteint » : aucune proposition */
       if (lo && lo[e.id]) return e.id;
       if (curMode(e) !== 'manual') continue; /* une plage est une tendance : pas de suggestion hors plage, sauf exception indiquée par l'utilisateur */
       const w = (pw[e.id] || {}).w || 0;
       if (w < 300) continue;
-      if (sp.avail >= 0.6 * w && sp.avail <= 1.6 * w && Math.abs(sp.avail - w) < bd) { best = e.id; bd = Math.abs(sp.avail - w); }
+      const hb = habitOf(state, e), known = hb.n >= HABIT_MIN, hs = known ? hb.score(date, min) : 0;
+      /* Sans habitude connue : seule la puissance compte (comme avant). Avec des habitudes : on exige un horaire habituel,
+         et une habitude forte accepte un écart de puissance plus large. */
+      if (known && hs < 0.2) continue;
+      const lowF = known && hs >= 0.5 ? 0.4 : 0.6, hiF = known && hs >= 0.5 ? 2 : 1.6;
+      if (!(sp.avail >= lowF * w && sp.avail <= hiF * w)) continue;
+      const dist = Math.abs(sp.avail - w) / w, m = known ? hs / (1 + dist) : -dist;
+      if (m > bm) { best = e.id; bm = m; }
     }
     return best;
   }
@@ -849,7 +884,7 @@
     addDays, dow, frToIso, hm, fromMin, decode, parseCsv, parseIndex, parsePower, parsePmax, parsePmax, parseZip,
     defaultState, mergeImport, buildByDate, scheduleFor, hcMinutes, hcShare,
     dayStats, calibrate, rangesOf, allDates, periodStats, costFor, costRef, costAlt, tariffAt, refAt, cmpKey,
-    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
+    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, habitOf, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
