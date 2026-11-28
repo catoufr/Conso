@@ -674,13 +674,32 @@
       if (avail >= 0.5 * g.w) { const c = Math.min(g.w, avail); items.push({ id: g.id, w: c }); left -= c; }
       else idle.push(g.id);
     }
+    /* habitudes : un équipement « sans plage fixe » que l'utilisateur confirme d'habitude à cette heure est estimé en route
+       (marqué dans `est`, jamais prioritaire sur une croix posée à la main) */
+    const est = [];
+    if (pw._habit) {
+      const date = row.key.slice(0, 10), min = hm(row.key.slice(11, 16)), cand = [];
+      for (const e of state.equip || []) {
+        const hb = pw._habit[e.id];
+        if (!hb || e.rest || isPrio(e) || items.some((i) => i.id === e.id)) continue;
+        if (eqSet(state, e, row.key) !== null || ruleAt(e, date, min).mode === 'off') continue;
+        const w = (pw[e.id] || {}).w || 0;
+        if (w < 300 || hb.score(date, min) < HABIT_APPLY || hb.raw(date, min) < 1.5) continue;
+        cand.push({ id: e.id, w, hs: hb.score(date, min) });
+      }
+      cand.sort((a, b) => b.hs - a.hs);
+      for (const c of cand) {
+        const avail = left - base;
+        if (avail >= 0.6 * c.w) { const u = Math.min(c.w, avail); items.push({ id: c.id, w: u }); left -= u; est.push(c.id); }
+      }
+    }
     /* puissance variable (cuisson…) : tout ce qui reste une fois déduits le fond et les autres équipements */
     if (rest.length) {
       const avail = left - base;
       if (avail >= 40) { for (const id of rest) items.push({ id, w: avail / rest.length }); left -= avail; }
       else idle.push(...rest);
     }
-    return { items, idle, unexplained: Math.max(0, left), avail: Math.max(0, left - base) };
+    return { items, idle, est, unexplained: Math.max(0, left), avail: Math.max(0, left - base) };
   }
 
   const dayN = (d) => Math.floor(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5);
@@ -809,30 +828,36 @@
 
   /* Équipement probablement en route sur ce créneau sans que ce soit établi (croix en pointillé). */
   /* Habitudes : à quels moments (jour de semaine ou week-end, demi-heure) l'utilisateur a confirmé « en route »
-     un équipement. Sert à classer les propositions en pointillé. Les créneaux voisins comptent à moitié. */
-  let habitCache = { sig: '', map: {} };
-  function habitOf(state, e) {
-    const eo = state.eqOver || {};
-    const sig = Object.keys(eo).length + ':' + (state.equip || []).length;
-    if (habitCache.state !== state || habitCache.sig !== sig) habitCache = { state, sig, map: {} };
-    if (habitCache.map[e.id]) return habitCache.map[e.id];
-    const cnt = [new Array(48).fill(0), new Array(48).fill(0)];
-    let n = 0;
-    for (const key of Object.keys(eo)) {
-      if (eo[key][e.id] !== true) continue;
-      const w = dow(key.slice(0, 10)), t = Math.min(47, Math.floor(hm(key.slice(11, 16)) / 30));
-      cnt[w === 0 || w === 6 ? 1 : 0][t]++; n++;
+     un équipement « sans plage fixe ». Les confirmations récentes pèsent plus (demi-vie 45 jours : l'usage change
+     avec les saisons, par exemple les lumières). Les créneaux voisins comptent à moitié. Construit une fois par calcul
+     (state.eqOver peut changer) et lu par splitSlot / suggestFor via pw._habit. */
+  function buildHabits(state) {
+    const eo = state.eqOver || {}, keys = Object.keys(eo), out = {};
+    let last = '';
+    for (const k of keys) if (k > last) last = k;
+    const ref = last ? dayN(last.slice(0, 10)) : 0;
+    for (const e of state.equip || []) {
+      if (curMode(e) !== 'manual') continue;
+      const cnt = [new Array(48).fill(0), new Array(48).fill(0)];
+      let n = 0;
+      for (const key of keys) {
+        if (eo[key][e.id] !== true) continue;
+        const d = key.slice(0, 10), w = dow(d), t = Math.min(47, Math.floor(hm(key.slice(11, 16)) / 30));
+        cnt[w === 0 || w === 6 ? 1 : 0][t] += Math.pow(0.5, Math.max(0, ref - dayN(d)) / 45); n++;
+      }
+      if (n < HABIT_MIN) continue;
+      const sc = [new Array(48).fill(0), new Array(48).fill(0)];
+      let mx = 0;
+      for (let k = 0; k < 2; k++) for (let t = 0; t < 48; t++) {
+        const v = cnt[k][t] + 0.5 * ((t > 0 ? cnt[k][t - 1] : 0) + (t < 47 ? cnt[k][t + 1] : 0));
+        sc[k][t] = v; if (v > mx) mx = v;
+      }
+      const at = (date, min) => { const w = dow(date); return sc[w === 0 || w === 6 ? 1 : 0][Math.min(47, Math.floor(min / 30))]; };
+      out[e.id] = { n, score: (date, min) => (mx > 0 ? at(date, min) / mx : 0), raw: at };
     }
-    const sc = [new Array(48).fill(0), new Array(48).fill(0)];
-    let mx = 0;
-    for (let k = 0; k < 2; k++) for (let t = 0; t < 48; t++) {
-      const v = cnt[k][t] + 0.5 * ((t > 0 ? cnt[k][t - 1] : 0) + (t < 47 ? cnt[k][t + 1] : 0));
-      sc[k][t] = v; if (v > mx) mx = v;
-    }
-    const h = { n, score: (date, min) => { const w = dow(date); return mx > 0 ? sc[w === 0 || w === 6 ? 1 : 0][Math.min(47, Math.floor(min / 30))] / mx : 0; } };
-    habitCache.map[e.id] = h;
-    return h;
+    return out;
   }
+  const HABIT_APPLY = 0.5; /* habitude assez forte pour être comptée dans la répartition */
   const HABIT_MIN = 4; /* nombre minimal de confirmations avant de se fier aux habitudes */
 
   function suggestFor(state, row, pw, loose) {
@@ -847,7 +872,8 @@
       if (curMode(e) !== 'manual') continue; /* une plage est une tendance : pas de suggestion hors plage, sauf exception indiquée par l'utilisateur */
       const w = (pw[e.id] || {}).w || 0;
       if (w < 300) continue;
-      const hb = habitOf(state, e), known = hb.n >= HABIT_MIN, hs = known ? hb.score(date, min) : 0;
+      const hb = pw._habit && pw._habit[e.id], known = !!hb, hs = known ? hb.score(date, min) : 0;
+      if (sp.est && sp.est.includes(e.id)) continue; /* déjà estimé d'après les habitudes dans la répartition */
       /* Sans habitude connue : seule la puissance compte (comme avant). Avec des habitudes : on exige un horaire habituel,
          et une habitude forte accepte un écart de puissance plus large. */
       if (known && hs < 0.2) continue;
@@ -884,7 +910,7 @@
     addDays, dow, frToIso, hm, fromMin, decode, parseCsv, parseIndex, parsePower, parsePmax, parsePmax, parseZip,
     defaultState, mergeImport, buildByDate, scheduleFor, hcMinutes, hcShare,
     dayStats, calibrate, rangesOf, allDates, periodStats, costFor, costRef, costAlt, tariffAt, refAt, cmpKey,
-    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, habitOf, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
+    avgPowers, eqLocked, setLock, parseVe, importVe, applyVeRules, veWindow, crossCheck, spanOf, spanKeys, eqRuleOn, eqRanges, ruleAt, curMode, eqSet, looseSlots, suggestFor, buildHabits, eqOn, setEqOn, slotRows, hoursBetween, measuredW, estimate, powers, splitSlot, slotPrice, attribute,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;

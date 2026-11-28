@@ -28,7 +28,7 @@
   const parseNum = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
 
   /* Plusieurs sites (maisons, compteurs) : chacun garde sa propre base. Le premier garde l'ancienne clé. */
-  const APP_VERSION = '47', APP_DATE = '27 novembre 2026';
+  const APP_VERSION = '48', APP_DATE = '27 novembre 2026';
   const SKEY = 'conso-sites-v1';
   let sites = { cur: 's1', list: [{ id: 's1', name: 'Maison' }] };
   const siteKey = (id) => (id === 's1' ? KEY : 'conso-site-' + id);
@@ -80,6 +80,7 @@
     }
     const est = S.equip.length ? C.estimate(S, by) : null;
     const pw = C.powers(S, est);
+    if (S.equip.length && prefs().noHabit !== true) Object.defineProperty(pw, '_habit', { value: C.buildHabits(S), enumerable: false });
     const loose = S.equip.length ? C.looseSlots(S, by, pw) : {};
     let at = null, unp = null;
     if (S.equip.length && p && list.length) {
@@ -419,9 +420,11 @@
       const sureOn = on && (C.ruleAt(e, row.date, row.min).mode === 'h24' || forced || locked || exact || e.sure);
       const auto = on && !forced && sp.idle.includes(e.id);
       const trend = on && !sureOn && !auto;
-      const st = auto ? 'auto' : on ? (sureOn ? 'on' : 'sug') : sug === e.id ? 'sug' : 'off';
+      const habit = !on && sp.est && sp.est.includes(e.id);
+      const st = auto ? 'auto' : on ? (sureOn ? 'on' : 'sug') : habit ? 'sug' : sug === e.id ? 'sug' : 'off';
       let how = forced ? 'confirmé' : st === 'on' ? (C.ruleAt(e, row.date, row.min).mode === 'h24' ? 'continu' : exact ? '' : e.sure ? 'plage sûre' : 'plage définie') : trend ? 'tendance de la plage · touche pour confirmer' : st === 'sug' ? 'estimé · touche pour confirmer' : '';
-      const w = on && st !== 'auto' && byId[e.id] ? Math.round(byId[e.id]) + ' W' : st === 'sug' && m.pw[e.id] ? '≈ ' + Math.round(m.pw[e.id].w) + ' W' : '—';
+      if (habit) how = 'estimé d\'après tes habitudes · touche pour confirmer';
+      const w = (on || habit) && st !== 'auto' && byId[e.id] ? Math.round(byId[e.id]) + ' W' : st === 'sug' && m.pw[e.id] ? '≈ ' + Math.round(m.pw[e.id].w) + ' W' : '—';
       if (vw) {
         const r = (byId[e.id] || 0) + sp.avail, ref = m.pw[e.id].w || 3700;
         if (vw.from && vw.to) how = 'recharge confirmée par le chargeur';
@@ -538,7 +541,8 @@
     h += siteCard();
     h += `<div class="card"><h2>Affichage</h2><label class="f">Choix des heures<select id="timemode" data-ch="timemode"><option value="native"${prefs().timeList ? '' : ' selected'}>Sélecteur d'heure du téléphone</option><option value="list"${prefs().timeList ? ' selected' : ''}>Liste d'heures (si les boutons du sélecteur sont coupés)</option></select></label>
       <label class="f" style="margin-top:10px">Échelle verticale des graphes de consommation<select id="scalemode" data-ch="scalemode"><option value="sel"${prefs().fixedScale ? '' : ' selected'}>Adaptée à ce qui est affiché (jour, période)</option><option value="all"${prefs().fixedScale ? ' selected' : ''}>Fixe : maximum de toutes les données</option></select></label>
-      <p class="note">Avec l'échelle fixe, toutes les barres des graphes Jour, Consommation et Journée type se comparent à la même hauteur d'un jour ou d'une période à l'autre.</p></div>`;
+      <p class="note">Avec l'échelle fixe, toutes les barres des graphes Jour, Consommation et Journée type se comparent à la même hauteur d'un jour ou d'une période à l'autre.</p>
+      <label class="row" style="margin-top:12px;gap:8px;align-items:flex-start"><input type="checkbox" data-ch="habits" ${prefs().noHabit ? '' : 'checked'} style="margin-top:3px"><span class="small">Compter mes habitudes dans la répartition : un équipement « sans plage fixe » que tu confirmes d'habitude à cette heure est estimé en route (en pointillé) pour réduire le non expliqué. Décoche pour voir les chiffres sans cette estimation.</span></label></div>`;
     const eqOpts = S.equip.length > 1 && ui.cat !== 'edf' ? `<label class="f" style="margin-top:10px">Équipement concerné par une recharge VE<select id="veeq" data-ch="veeq"><option value="">Choisi automatiquement</option>${S.equip.map((e) => `<option value="${e.id}"${ui.veEq === e.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>` : '';
     h += `<div class="card"><h2>Importer</h2><div class="row" style="margin-bottom:6px"><button class="btn" data-act="drvenedis"${sync.rbusy ? ' disabled' : ''}>Récupérer le dernier fichier Enedis (Drive)</button></div><p class="note" style="margin-top:0;margin-bottom:12px">Cherche conso-enedis.json sur ton Drive (déposé par le script du PC) et l'importe. Google te demande l'autorisation de lire ton Drive la première fois.</p><label class="f" style="margin-bottom:10px">Catégorie du fichier<select id="cat" data-ch="cat"><option value="auto"${ui.cat === 'auto' ? ' selected' : ''}>Détection automatique</option><option value="edf"${ui.cat === 'edf' ? ' selected' : ''}>EDF / distributeur (zip ou CSV)</option><option value="ve"${ui.cat === 've' ? ' selected' : ''}>Recharge VE (export du chargeur)</option></select></label>${eqOpts}<label class="row" style="gap:8px;margin-top:10px"><input type="checkbox" id="force" ${ui.force ? 'checked' : ''} data-ch="force"><span class="small">Écraser aussi mes croix forcées à la main (recharge VE)</span></label><label class="f" style="margin-top:10px">Un zip d'export, ou des fichiers CSV<input type="file" id="files" multiple data-ch="files"></label>
       <details open style="margin-top:10px"><summary class="small">Si « Choisir un fichier » ne réagit pas : coller le texte d'un CSV</summary><label class="f" style="margin-top:8px">Contenu du CSV (ouvre-le dans une appli de fichiers, copie tout, colle ici)<textarea id="pastecsv" placeholder="Nom,Heure,Début :,Fin :…"></textarea></label><div class="row" style="margin-top:8px"><button class="btn" data-act="pastecsv">Importer ce texte</button></div></details><p class="note">Chaque fichier est reconnu tout seul, zip compris. Choisir la catégorie évite qu'un fichier soit rangé au mauvais endroit. Réimporter met à jour les valeurs sans créer de doublons, et tes corrections manuelles sont conservées. Pour la recharge VE : une recharge courte coche seulement ses créneaux ; une recharge longue (prise restée branchée) coche les créneaux de la règle de l'équipement dans sa fenêtre, avec un avis « cohérent » ou « peu probable » ; un jour sans recharge n'a pas de croix. Tes croix forcées à la main (cadenas) sont protégées ; coche « Écraser » pour les remplacer.</p>${ui.msg ? `<div class="msg">${esc(ui.msg)}</div>` : ''}</div>`;
@@ -1331,6 +1335,7 @@
     else if (k === 'cat') { ui.cat = el.value; render(); }
     else if (k === 'relayfix') { S.relayFix = el.checked; save(); render(); }
     else if (k === 'autosync') { setPref('autoSync', el.checked); }
+    else if (k === 'habits') { setPref('noHabit', !el.checked); render(); }
     else if (k === 'scalemode') { setPref('fixedScale', el.value === 'all'); render(); }
     else if (k === 'timemode') { setPref('timeList', el.value === 'list'); render(); }
     else if (k === 'force') { ui.force = el.checked; }
