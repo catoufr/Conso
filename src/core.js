@@ -699,6 +699,22 @@
       if (avail >= 40) { for (const id of rest) items.push({ id, w: avail / rest.length }); left -= avail; }
       else idle.push(...rest);
     }
+    /* ajustement : une puissance moyenne varie d'un créneau à l'autre. Le reste non expliqué peut être absorbé par les
+       équipements déjà en route, chacun de +10 % au plus (pw._adj) ; un équipement à plage sûre avec une puissance max
+       (chauffe-eau) peut monter jusqu'à ce maximum ; jamais au-dessus de la puissance max indiquée. Les mesures exactes
+       du chargeur et la puissance variable (cuisson) ne sont pas touchées. */
+    const adj = pw._adj || 0;
+    if (adj > 0 && left > 1 && items.length) {
+      const caps = items.map((it) => {
+        const e = (state.equip || []).find((q) => q.id === it.id);
+        if (!e || rest.includes(it.id) || veSlotW(state, it.id, row.key) != null) return 0;
+        let cap = adj * it.w;
+        if (e.wmax > 0) cap = e.sure ? Math.max(cap, e.wmax - it.w) : Math.min(cap, Math.max(0, e.wmax - it.w));
+        return Math.max(0, cap);
+      });
+      const tot = caps.reduce((a, c) => a + c, 0), g = Math.min(left, tot);
+      if (g > 0) { items.forEach((it, i) => { it.w += (g * caps[i]) / tot; }); left -= g; }
+    }
     return { items, idle, est, unexplained: Math.max(0, left), avail: Math.max(0, left - base) };
   }
 
