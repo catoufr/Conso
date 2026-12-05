@@ -1127,7 +1127,7 @@ nav.tabs button{position:relative}
   const parseNum = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : null; };
 
   /* Plusieurs sites (maisons, compteurs) : chacun garde sa propre base. Le premier garde l'ancienne clé. */
-  const APP_VERSION = '49', APP_DATE = '27 novembre 2026';
+  const APP_VERSION = '50', APP_DATE = '5 décembre 2026';
   const SKEY = 'conso-sites-v1';
   let sites = { cur: 's1', list: [{ id: 's1', name: 'Maison' }] };
   const siteKey = (id) => (id === 's1' ? KEY : 'conso-site-' + id);
@@ -1357,7 +1357,7 @@ nav.tabs button{position:relative}
     const nIdx = list.filter((d) => d.src !== '30min').length;
     let h = periodBar(m);
     if (!list.length) return h + `<div class="card"><h3>Aucune donnée sur cette période</h3><p class="muted" style="margin-top:6px">Du ${dmyFull(p.from)} au ${dmyFull(p.to)}, l'appli n'a encore aucun relevé. Importe un export plus récent dans l'onglet Données, ou choisis une autre période.</p></div>`;
-    h += `<div class="card hero"><span class="lbl">Coût sur la période · ${esc(ref.name)}</span><span class="big">${eur(cr.total)}</span>
+    h += `<div class="card hero"><span class="lbl">Coût sur la période · ${esc(refLabel(list))}</span><span class="big">${eur(cr.total)}</span>
       <span class="lbl">dont abonnement ${eur(cr.abo)} · énergie ${eur(cr.energy)}</span>
       <div class="stats"><div class="stat"><div class="v">${f1(kwh)} kWh</div><div class="l">Total</div></div>
       <div class="stat"><div class="v">${f1(tot.hp)}</div><div class="l"><span class="dot hp"></span>HP</div></div>
@@ -1393,6 +1393,14 @@ nav.tabs button{position:relative}
     const pv = cmpPivotDate(m);
     return pv ? `Avant le ${dmy(pv)} : tes contrats réels. À partir du ${dmy(pv)} : le contrat comparé, avec ses révisions de prix. Même consommation, mêmes heures creuses ; abonnement au jour près.`
       : 'Chaque contrat comparé est appliqué à toute la période, avec ses révisions de prix, sur la même consommation et les mêmes heures creuses. Le contrat de référence affiche ton coût réel. Abonnement au jour près.';
+  }
+  /* Contrats de référence successifs sur la période : tous les noms si c'est court, sinon « N contrats, dernier : X ». */
+  function refLabel(list) {
+    const seen = [];
+    for (const d of list) { const c = C.refAt(S, d.date); if (!seen.some((x) => x.id === c.id)) seen.push(c); }
+    if (seen.length <= 1) return seen.length ? seen[0].name : '';
+    const all = seen.map((c) => c.name).join(' + ');
+    return all.length <= 38 ? all : `${seen.length} contrats, dernier : ${seen[seen.length - 1].name}`;
   }
   function contractRows(list, m) {
     const real = C.costRef(S, list), pv = cmpPivotDate(m), today = todayIso();
